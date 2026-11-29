@@ -1,0 +1,5 @@
+# Sorties générées par Playwright : rapports et résultats, jamais édités à la main.
+playwright-report/
+test-results/
+blob-report/
+package-lock.json
