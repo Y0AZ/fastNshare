@@ -76,7 +76,7 @@ test("un code inconnu affiche un message d'erreur", async ({ page }) => {
   await page.getByLabel(/Saisissez le code/).fill("ZZZZZZZZ");
   await page.getByRole("button", { name: "Télécharger" }).click();
 
-  await expect(page.getByRole("alert")).toHaveText("Code inconnu : vérifiez le code saisi.");
+  await expect(page.getByRole("alert")).toHaveText("Message faux");
   // Le formulaire reste utilisable pour corriger le code.
   await expect(page.getByRole("button", { name: "Télécharger" })).toBeEnabled();
 });
