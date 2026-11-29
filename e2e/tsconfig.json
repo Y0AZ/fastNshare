@@ -1,0 +1,27 @@
+// Configuration de VÉRIFICATION uniquement (npm run typecheck, éditeur) : Playwright transpile lui-même les
+// fichiers .ts sans vérifier les types, ce fichier sert à attraper les erreurs qu'il laisserait passer.
+{
+  "compilerOptions": {
+    "target": "es2023",
+    // DOM : les fonctions passées à page.evaluate() s'exécutent DANS le navigateur (navigator, document).
+    "lib": ["ES2023", "DOM"],
+    // NodeNext, comme le serveur : règles ESM de Node, d'où l'extension .js dans les imports relatifs.
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    // Types de Node (Buffer, node:zlib…) ; ceux de Playwright arrivent par import, pas en global.
+    "types": ["node"],
+
+    "noEmit": true,
+    "strict": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true
+  },
+  "include": ["playwright.config.ts", "tests", "helpers"]
+}
