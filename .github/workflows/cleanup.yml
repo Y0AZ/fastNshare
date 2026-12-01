@@ -1,0 +1,73 @@
+# Nettoyage planifié : appelle la route de maintenance de l'API en production pour supprimer les transferts
+# expirés (fichiers dans le bucket, puis documents en base).
+# Déclencheur EXTERNE à l'application : sur l'offre gratuite de Render, le serveur s'endort après 15 min sans
+# trafic ; un cron interne (setInterval) dormirait avec lui et ne tournerait jamais.
+name: Nettoyage des transferts expirés
+
+on:
+  schedule:
+    # Toutes les heures, à la minute 17 (UTC) et non à la minute 0 : GitHub retarde, voire abandonne, des
+    # exécutions planifiées aux heures pleines, où tous les dépôts lancent les leurs.
+    - cron: "17 * * * *"
+  # Lancement manuel depuis l'onglet Actions : pour tester, ou rattraper un passage manqué.
+  workflow_dispatch:
+
+# Aucun droit sur le dépôt : le job n'utilise ni le code ni l'API GitHub, seulement un appel HTTP sortant.
+permissions: {}
+
+# Jamais deux nettoyages en même temps ; un passage en cours n'est pas interrompu (il supprime des données).
+concurrency:
+  group: cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    # Réveil du service (≈ 1 min) + nettoyage : 10 min laissent une large marge sans bloquer un runner indéfiniment.
+    timeout-minutes: 10
+    env:
+      # URL publique de l'API : variable de dépôt (Settings → Secrets and variables → Actions → Variables), pas un secret.
+      API_URL: ${{ vars.API_URL }}
+      # Jeton de la route : SECRET de dépôt, masqué dans les logs. Même valeur que MAINTENANCE_TOKEN sur Render.
+      MAINTENANCE_TOKEN: ${{ secrets.MAINTENANCE_TOKEN }}
+    steps:
+      # Échec clair plutôt qu'un appel vers une URL vide ou sans jeton (403 trompeur).
+      - name: Vérifier la configuration
+        run: |
+          if [ -z "$API_URL" ] || [ -z "$MAINTENANCE_TOKEN" ]; then
+            echo "::error::Variable API_URL ou secret MAINTENANCE_TOKEN manquant (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+
+      # Le service gratuit dort probablement : on le réveille d'abord par /health, sans effet de bord.
+      # --retry-all-errors : pendant le réveil, Render peut répondre 502/503 ou couper la connexion ;
+      # 6 tentatives espacées de 20 s couvrent largement la minute de démarrage annoncée.
+      - name: Réveiller l'API
+        run: |
+          curl --fail --silent --show-error --max-time 90 \
+            --retry 6 --retry-delay 20 --retry-all-errors \
+            "$API_URL/health"
+          echo
+
+      # --retry (sans --retry-all-errors) ne réessaie que les erreurs passagères (délai dépassé, 408, 429, 5xx),
+      # jamais un 403 : un mauvais jeton échoue tout de suite. Rejouer le nettoyage est sans danger : un second
+      # passage ne trouve simplement plus rien à supprimer.
+      # --fail-with-body : en cas d'erreur HTTP, le message JSON de l'API reste visible dans les logs.
+      - name: Lancer le nettoyage
+        run: |
+          # `if !` : sans lui, l'échec de curl arrêterait l'étape avant d'afficher le message d'erreur de l'API.
+          if ! report=$(curl --fail-with-body --silent --show-error --max-time 120 \
+            --retry 2 --retry-delay 15 \
+            -X POST -H "x-maintenance-token: $MAINTENANCE_TOKEN" \
+            "$API_URL/api/maintenance/cleanup"); then
+            echo "::error::Échec de l'appel de nettoyage. Réponse de l'API : $report"
+            exit 1
+          fi
+          echo "Rapport : $report"
+          echo "Transferts supprimés : $(jq -r .transfers <<<"$report") · objets supprimés : $(jq -r .objects <<<"$report") · erreurs : $(jq -r .objectErrors <<<"$report")" >> "$GITHUB_STEP_SUMMARY"
+          # Des objets que le bucket n'a pas pu supprimer : leurs transferts sont gardés pour le prochain passage,
+          # mais l'exécution passe au rouge pour que GitHub prévienne par e-mail au lieu de rester silencieux.
+          if [ "$(jq -r .objectErrors <<<"$report")" != "0" ]; then
+            echo "::error::Des objets n'ont pas pu être supprimés du bucket (objectErrors > 0) : voir les logs Render."
+            exit 1
+          fi
